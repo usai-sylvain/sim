@@ -21,6 +21,9 @@ class MoistureField:
     def moisten_tile(self, x: int, y: int, amount: float) -> None:
         self.set(x, y, self.grid[y][x] + amount)
 
+    def dry_by_amount(self, x: int, y: int, amount: float) -> None:
+        self.set(x, y, self.grid[y][x] - amount)
+
     def step(self, dt: float, fire_tiles: list[tuple[int, int]]) -> None:
         for x, y in fire_tiles:
             self.dry_tile(x, y)

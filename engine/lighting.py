@@ -5,8 +5,9 @@ from typing import Iterator
 from engine.objects import LightEmitter
 
 VISIBILITY_THRESHOLD = 0.08
-AMBIENT_LIGHT = 0.02
+AMBIENT_LIGHT = 0.1
 LIGHT_SOURCE_SCALE = 0.4
+BEAM_MIN_DOT = 0.55
 
 
 NEUTRAL_LIGHT_TINT = (255, 255, 255)
@@ -54,6 +55,8 @@ class LightingState:
 
                     distance = math.sqrt(dist_sq)
                     level = _brightness_at_distance(intensity * LIGHT_SOURCE_SCALE, distance)
+                    if source.is_directional():
+                        level *= _beam_factor(dx, dy, source.light_facing())
                     if level > self.brightness[y][x]:
                         self.brightness[y][x] = level
                         self.tint[y][x] = source_tint
@@ -65,6 +68,27 @@ class LightingState:
 
     def is_visible(self, x: int, y: int) -> bool:
         return self.brightness[y][x] >= VISIBILITY_THRESHOLD
+
+
+def _beam_factor(
+    dx: float,
+    dy: float,
+    facing: tuple[int, int],
+    min_dot: float = BEAM_MIN_DOT,
+) -> float:
+    fx, fy = facing
+    length = math.hypot(fx, fy)
+    if length < 1e-9:
+        return 1.0
+    fx /= length
+    fy /= length
+    dist = math.hypot(dx, dy)
+    if dist < 1e-9:
+        return 1.0
+    dot = (dx * fx + dy * fy) / dist
+    if dot < min_dot:
+        return 0.0
+    return (dot - min_dot) / (1.0 - min_dot) * (1.0 + dot * 0.4)
 
 
 def _brightness_at_distance(intensity: float, distance: float) -> float:

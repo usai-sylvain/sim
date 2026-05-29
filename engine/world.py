@@ -2,6 +2,8 @@ import random
 
 from engine.lighting import VISIBILITY_THRESHOLD, LightingState
 from engine.objects import (
+    ADVENTURER_MODES,
+    Adventurer,
     Boulder,
     Demon,
     Driad,
@@ -16,6 +18,7 @@ from engine.objects import (
 from engine.moisture import MoistureField
 from engine.temperature import TemperatureField
 from engine.tile import Tile
+from engine.wind import WindField
 
 WORLD_SIZE = 60
 TURN_DT = 0.2
@@ -35,6 +38,42 @@ GRID_BOULDER_SPACING_X = 20
 GRID_BOULDER_SPACING_Y = 5
 FIRE_TEMPERATURE_FLICKER = 50
 ADVENTURER_LIGHT_INTENSITY = 1.0
+ADVENTURER_BEAM_LIGHT_INTENSITY = 1.2
+ADVENTURER_INTENSITY = 5.0
+WIND_ITALIC_THRESHOLD = 0.5
+WIND_FLICKER_BOOST_START = 0.5
+WIND_FLICKER_BOOST_END = 0.7
+WIND_FLICKER_FADE_START = 0.7
+WIND_FLICKER_FADE_END = 0.8
+WIND_FLICKER_BOOST_MULT = 1.5
+WIND_FAN_MIN = 0.7
+WIND_FAN_MAX = 0.9
+WIND_EXTINGUISH_THRESHOLD = 0.9
+WIND_FAN_INTENSITY_RATE = 1.5
+WIND_FAN_TEMP_RATE = 80.0
+WIND_FAN_LIGHT_RATE = 0.3
+WIND_GUST_WEAKEN_RATE = 0.4
+WIND_DRY_RATE = 0.8
+ADVENTURER_RECOVERY_RATE = 2.0
+FIRE_MAX_TEMPERATURE = 1100.0
+GRID_BOULDER_FIRE_BURN_ROUNDS = 9999
+GRID_BOULDER_FIRE_INTENSITY = 0.05
+GRID_BOULDER_FIRE_TEMPERATURE = 800.0
+
+
+def _lerp_toward(current: float, target: float, t: float) -> float:
+    return current + (target - current) * max(0.0, min(1.0, t))
+
+
+def _wind_flicker_scale(wind: float) -> float:
+    if wind < WIND_FLICKER_BOOST_START:
+        return 1.0
+    if wind <= WIND_FLICKER_BOOST_END:
+        return WIND_FLICKER_BOOST_MULT
+    if wind <= WIND_FLICKER_FADE_END:
+        t = (wind - WIND_FLICKER_FADE_START) / (WIND_FLICKER_FADE_END - WIND_FLICKER_FADE_START)
+        return WIND_FLICKER_BOOST_MULT * (1.0 - t)
+    return 0.0
 
 
 class World:
@@ -45,6 +84,7 @@ class World:
         self.lighting = LightingState()
         self.temperature = TemperatureField(width, height)
         self.moisture = MoistureField(width, height)
+        self.wind = WindField(width, height)
         self.paused = False
         self._lighting_dirty = True
         self._dirty_tiles: set[tuple[int, int]] = set()
@@ -136,15 +176,21 @@ class World:
 
     def _seed_adventurer(self) -> None:
         center = self.width // 2 - 1
-        self.place_fire(
-            center,
-            center,
+        self.place_adventurer(center, center)
+
+    def place_adventurer(self, x: int, y: int) -> Adventurer:
+        if not self.in_bounds(x, y):
+            raise ValueError(f"Adventurer out of bounds: ({x}, {y})")
+        adventurer = Adventurer(
             temperature=900.0,
-            intensity=5.0,
+            intensity=ADVENTURER_INTENSITY,
             light_intensity=ADVENTURER_LIGHT_INTENSITY,
-            persistent=True,
-            char="इ",
         )
+        adventurer.sync_appearance()
+        self.tiles[y][x].add(adventurer)
+        self._mark_tile_dirty(x, y)
+        self._mark_lighting_dirty()
+        return adventurer
 
     def place_boulder(self, x: int, y: int) -> None:
         if not self.in_bounds(x, y):
@@ -159,19 +205,26 @@ class World:
         self.tiles[y][x].add(GridBoulder())
         self._mark_tile_dirty(x, y)
         self._mark_lighting_dirty()
-        self._place_grid_boulder_glow(x, y)
+        self._place_grid_boulder_fire(x, y)
 
-    def _place_grid_boulder_glow(self, x: int, y: int) -> None:
-        glow_y = y - 1
-        if not self.in_bounds(x, glow_y):
+    def _place_grid_boulder_fire(self, x: int, y: int) -> None:
+        fire_y = y - 1
+        if not self.in_bounds(x, fire_y):
             return
         adventurer_x = self.width // 2 - 1
         adventurer_y = self.height // 2 - 1
-        if (x, glow_y) == (adventurer_x, adventurer_y):
+        if (x, fire_y) == (adventurer_x, adventurer_y):
             return
-        if self._tile_has_fire(x, glow_y):
+        if self._tile_has_fire(x, fire_y):
             return
-        self.place_glow(x, glow_y)
+        self.place_fire(
+            x,
+            fire_y,
+            temperature=GRID_BOULDER_FIRE_TEMPERATURE,
+            intensity=GRID_BOULDER_FIRE_INTENSITY,
+            burn_rounds=GRID_BOULDER_FIRE_BURN_ROUNDS,
+            char="*",
+        )
 
     def place_fire(
         self,
@@ -344,7 +397,7 @@ class World:
         return tiles
 
     def _tile_has_fire(self, x: int, y: int) -> bool:
-        return any(isinstance(obj, (Fire, Glow)) for obj in self.tiles[y][x].objects)
+        return any(isinstance(obj, Fire) for obj in self.tiles[y][x].objects)
 
     def _tile_has_neighbor_fire(self, x: int, y: int) -> bool:
         for dx, dy in CARDINAL_DIRECTIONS:
@@ -429,38 +482,69 @@ class World:
         for y in range(self.height):
             for x in range(self.width):
                 for obj in self.tiles[y][x].objects:
-                    if isinstance(obj, HeatEmitter) and obj.intensity > 0:
+                    if isinstance(obj, Adventurer):
+                        if obj.emits_heat():
+                            sources.append((obj.temperature, obj.intensity, x, y))
+                    elif isinstance(obj, HeatEmitter) and obj.intensity > 0:
                         sources.append((obj.temperature, obj.intensity, x, y))
         return sources
 
-    def adventurer_at(self) -> tuple[Fire, int, int] | None:
+    def adventurer_at(self) -> tuple[Adventurer, int, int] | None:
         for y in range(self.height):
             for x in range(self.width):
                 for obj in self.tiles[y][x].objects:
-                    if isinstance(obj, Fire) and obj.persistent:
+                    if isinstance(obj, Adventurer):
                         return obj, x, y
         return None
 
-    def adventurer(self) -> Fire | None:
+    def adventurer(self) -> Adventurer | None:
         found = self.adventurer_at()
         return found[0] if found else None
+
+    def toggle_adventurer_light(self) -> None:
+        adventurer = self.adventurer()
+        if adventurer is None:
+            return
+        index = ADVENTURER_MODES.index(adventurer.mode)
+        adventurer.mode = ADVENTURER_MODES[(index + 1) % len(ADVENTURER_MODES)]
+        self._apply_adventurer_mode(adventurer)
+        found = self.adventurer_at()
+        if found is not None:
+            self._mark_tile_dirty(found[1], found[2])
+        self._mark_lighting_dirty()
+
+    def _apply_adventurer_mode(self, adventurer: Adventurer) -> None:
+        if adventurer.mode == "fire":
+            adventurer.intensity = ADVENTURER_INTENSITY
+            adventurer.light_intensity = ADVENTURER_LIGHT_INTENSITY
+        elif adventurer.mode == "beam":
+            adventurer.intensity = 0.0
+            adventurer.light_intensity = ADVENTURER_BEAM_LIGHT_INTENSITY
+        else:
+            adventurer.intensity = 0.0
+            adventurer.light_intensity = 0.0
+        adventurer.sync_appearance()
 
     def move_adventurer(self, dx: int, dy: int) -> bool:
         found = self.adventurer_at()
         if found is None:
             return False
 
-        fire, x, y = found
+        adventurer, x, y = found
         nx, ny = x + dx, y + dy
         if not self.in_bounds(nx, ny):
             return False
         if self._tile_blocks_passage(nx, ny):
             return False
 
-        self.tiles[y][x].remove(fire)
+        if dx != 0 or dy != 0:
+            adventurer.facing = (dx, dy)
+
+        self.tiles[y][x].remove(adventurer)
         self._mark_tile_dirty(x, y)
-        self._spawn_ember(x, y)
-        self.tiles[ny][nx].add(fire)
+        if adventurer.mode == "fire":
+            self._spawn_ember(x, y)
+        self.tiles[ny][nx].add(adventurer)
         self._mark_tile_dirty(nx, ny)
         self.moisture.dry_tile(nx, ny)
         self._ignite_combustibles_at(nx, ny)
@@ -590,22 +674,148 @@ class World:
     def _flicker_fires(self) -> None:
         for y in range(self.height):
             for x in range(self.width):
-                for fire in list(self.tiles[y][x].objects):
-                    if not isinstance(fire, Fire):
+                scale = _wind_flicker_scale(self.wind.at(x, y))
+                if scale <= 0:
+                    continue
+                for obj in list(self.tiles[y][x].objects):
+                    if isinstance(obj, Adventurer):
+                        if obj.mode != "fire":
+                            continue
+                        delta = (
+                            random.uniform(-1.0, 1.0)
+                            * FIRE_TEMPERATURE_FLICKER
+                            * scale
+                        )
+                        obj.temperature = max(400.0, obj.temperature + delta)
+                        obj.sync_appearance()
+                        self._mark_tile_dirty(x, y)
+                        self._mark_lighting_dirty()
+                        continue
+                    if not isinstance(obj, Fire):
                         continue
 
-                    delta = random.uniform(
-                        -FIRE_TEMPERATURE_FLICKER,
-                        FIRE_TEMPERATURE_FLICKER,
+                    delta = (
+                        random.uniform(-1.0, 1.0)
+                        * FIRE_TEMPERATURE_FLICKER
+                        * scale
                     )
-                    if not fire.apply_temperature_flicker(delta):
-                        self.tiles[y][x].remove(fire)
+                    if not obj.apply_temperature_flicker(delta):
+                        self.tiles[y][x].remove(obj)
                         self._mark_tile_dirty(x, y)
                         self._mark_lighting_dirty()
                         continue
 
                     self._mark_tile_dirty(x, y)
                     self._mark_lighting_dirty()
+
+    def _adventurer_near_heat_source(self, ax: int, ay: int) -> bool:
+        for obj in self.tiles[ay][ax].objects:
+            if isinstance(obj, Fire) and not obj.persistent:
+                return True
+        for dx, dy in CARDINAL_DIRECTIONS:
+            nx, ny = ax + dx, ay + dy
+            if not self.in_bounds(nx, ny):
+                continue
+            if any(isinstance(obj, Fire) for obj in self.tiles[ny][nx].objects):
+                return True
+        return False
+
+    def _apply_wind(self, dt: float) -> None:
+        adventurer_found = self.adventurer_at()
+        adventurer: Adventurer | None = None
+        adventurer_pos: tuple[int, int] | None = None
+        if adventurer_found is not None:
+            adventurer, ax, ay = adventurer_found
+            adventurer_pos = (ax, ay)
+
+        for y in range(self.height):
+            for x in range(self.width):
+                wind = self.wind.at(x, y)
+
+                if wind > WIND_ITALIC_THRESHOLD:
+                    amount = WIND_DRY_RATE * (wind - WIND_ITALIC_THRESHOLD) * dt
+                    self.moisture.dry_by_amount(x, y, amount)
+                    moisture = self._tile_moisture(x, y)
+                    for grass in self.tiles[y][x].objects:
+                        if isinstance(grass, Grass):
+                            self._sync_grass_appearance(grass, x, y, moisture)
+
+                if wind > WIND_EXTINGUISH_THRESHOLD:
+                    for obj in list(self.tiles[y][x].objects):
+                        if isinstance(obj, Glow):
+                            self.tiles[y][x].remove(obj)
+                            self._mark_tile_dirty(x, y)
+                            self._mark_lighting_dirty()
+                        elif isinstance(obj, Fire) and not obj.persistent:
+                            self.tiles[y][x].remove(obj)
+                            self._mark_tile_dirty(x, y)
+                            self._mark_lighting_dirty()
+                        elif isinstance(obj, Adventurer):
+                            gust = (wind - WIND_EXTINGUISH_THRESHOLD) / (
+                                1.0 - WIND_EXTINGUISH_THRESHOLD
+                            )
+                            factor = max(
+                                0.0,
+                                1.0 - WIND_GUST_WEAKEN_RATE * gust * dt,
+                            )
+                            if obj.mode == "fire":
+                                obj.intensity *= factor
+                                obj.temperature = max(400.0, obj.temperature * factor)
+                                if obj.light_intensity is not None:
+                                    obj.light_intensity *= factor
+                            elif obj.mode == "beam" and obj.light_intensity is not None:
+                                obj.light_intensity *= factor
+                            obj.sync_appearance()
+                            self._mark_tile_dirty(x, y)
+                            self._mark_lighting_dirty()
+                    continue
+
+                if WIND_FAN_MIN <= wind <= WIND_FAN_MAX:
+                    fan = (wind - WIND_FAN_MIN) / (WIND_FAN_MAX - WIND_FAN_MIN)
+                    for fire in self.tiles[y][x].objects:
+                        if isinstance(fire, Adventurer):
+                            if fire.mode != "fire":
+                                continue
+                        elif not isinstance(fire, Fire):
+                            continue
+                        fire.intensity += WIND_FAN_INTENSITY_RATE * fan * dt
+                        fire.temperature = min(
+                            FIRE_MAX_TEMPERATURE,
+                            fire.temperature + WIND_FAN_TEMP_RATE * fan * dt,
+                        )
+                        if fire.light_intensity is not None:
+                            fire.light_intensity += WIND_FAN_LIGHT_RATE * fan * dt
+                        fire.sync_appearance()
+                        self._mark_tile_dirty(x, y)
+                        self._mark_lighting_dirty()
+
+        if adventurer is not None and adventurer_pos is not None:
+            ax, ay = adventurer_pos
+            if (
+                adventurer.mode == "fire"
+                and self._adventurer_near_heat_source(ax, ay)
+            ):
+                t = ADVENTURER_RECOVERY_RATE * dt
+                adventurer.intensity = _lerp_toward(
+                    adventurer.intensity,
+                    ADVENTURER_INTENSITY,
+                    t,
+                )
+                if adventurer.light_intensity is not None:
+                    adventurer.light_intensity = _lerp_toward(
+                        adventurer.light_intensity,
+                        ADVENTURER_LIGHT_INTENSITY,
+                        t,
+                    )
+                adventurer.sync_appearance()
+                self._mark_tile_dirty(ax, ay)
+                self._mark_lighting_dirty()
+
+        for y in range(self.height):
+            for x in range(self.width):
+                top = self.tiles[y][x].objects_for_render()[-1]
+                if top.affected_by_wind:
+                    self._mark_tile_dirty(x, y)
 
     def _update_fires(self) -> None:
         for y in range(self.height):
@@ -673,7 +883,9 @@ class World:
     def tick(self, dt: float) -> None:
         if self.paused:
             return
+        self.wind.step(dt)
         self._flicker_fires()
+        self._apply_wind(dt)
         self.temperature.step(dt, self.heat_sources())
         self.moisture.step(dt, self._fire_tiles())
         self._update_combustion()

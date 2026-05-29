@@ -53,6 +53,7 @@ class GameObject:
     blocks_passage: bool = False
     combustible: bool = False
     intensity: float = 0.0
+    affected_by_wind: bool = False
 
     def sync_appearance(self) -> None:
         pass
@@ -75,6 +76,12 @@ class LightEmitter(GameObject):
 
     def effective_light_intensity(self) -> float:
         return self.intensity if self.light_intensity is None else self.light_intensity
+
+    def is_directional(self) -> bool:
+        return False
+
+    def light_facing(self) -> tuple[int, int]:
+        return (0, 1)
 
     def light_color(self) -> tuple[int, int, int]:
         return (255, 255, 255)
@@ -100,7 +107,7 @@ class Ground(GameObject):
 @dataclass
 class Boulder(GameObject):
     char: str = "▓"
-    fg: tuple[int, int, int] = (60, 60, 60)
+    fg: tuple[int, int, int] = (250, 250, 250)
     render_priority: int = 10
     blocks_light: bool = True
     blocks_passage: bool = True
@@ -109,7 +116,7 @@ class Boulder(GameObject):
 @dataclass
 class GridBoulder(GameObject):
     char: str = "█"
-    fg: tuple[int, int, int] = (10, 10, 10)
+    fg: tuple[int, int, int] = (220, 220, 220)
     render_priority: int = 10
     blocks_light: bool = True
     blocks_passage: bool = True
@@ -133,6 +140,7 @@ class Glow(HeatEmitter, LightEmitter):
 @dataclass
 class Demon(LightEmitter):
     """Seeks warmth; emits light."""
+    affected_by_wind: bool = True
     char: str = "९"
     fg: tuple[int, int, int] = (200, 140, 140)
     render_priority: int = 25
@@ -145,6 +153,7 @@ class Demon(LightEmitter):
 @dataclass
 class Driad(LightEmitter):
     """Avoids heat; moistens tiles and seeds grass."""
+    affected_by_wind: bool = True
     char: str = "४"
     fg: tuple[int, int, int] = (100, 200, 120)
     render_priority: int = 25
@@ -158,6 +167,7 @@ class Driad(LightEmitter):
 @dataclass
 class Grass(GameObject):
     """Vegetation that grows until max_height."""
+    affected_by_wind: bool = True
     char: str = ","
     fg: tuple[int, int, int] = (120, 255, 0)
     render_priority: int = 5
@@ -181,7 +191,8 @@ class Grass(GameObject):
 
 @dataclass
 class Fire(HeatEmitter, LightEmitter):
-    char: str = "Ϫ"
+    affected_by_wind: bool = True
+    char: str = "△"
     render_priority: int = 30
     blocks_passage: bool = True
     blocks_light: bool = False
@@ -209,4 +220,59 @@ class Fire(HeatEmitter, LightEmitter):
         return True
 
     def light_color(self) -> tuple[int, int, int]:
+        return fire_light_color(self.temperature)
+
+
+ADVENTURER_MODES = ("fire", "beam", "off")
+
+
+@dataclass
+class Adventurer(HeatEmitter, LightEmitter):
+    """Player character; fire mode heats, beam is directional light only."""
+    affected_by_wind: bool = True
+    char: str = "इ"
+    render_priority: int = 30
+    blocks_passage: bool = True
+    blocks_light: bool = False
+    mode: str = "fire"
+    facing: tuple[int, int] = (0, -1)
+    temperature: float = 900.0
+    intensity: float = 5.0
+    light_intensity: float | None = 1.0
+
+    def sync_appearance(self) -> None:
+        if self.mode == "beam":
+            self.fg = (210, 230, 255)
+        elif self.mode == "off":
+            self.fg = (180, 180, 180)
+        else:
+            self.fg = color_from_temperature(self.temperature)
+
+    def effective_light_intensity(self) -> float:
+        if self.mode == "off":
+            return 0.0
+        if self.light_intensity is None:
+            return self.intensity
+        return self.light_intensity
+
+    def emits_heat(self) -> bool:
+        return self.mode == "fire" and self.intensity > 0
+
+    def is_directional(self) -> bool:
+        return self.mode == "beam"
+
+    def light_facing(self) -> tuple[int, int]:
+        return self.facing
+
+    def light_radius(self) -> float:
+        if self.mode == "beam":
+            intensity = self.effective_light_intensity()
+            return 8.0 + intensity * 28.0
+        return super().light_radius()
+
+    def light_color(self) -> tuple[int, int, int]:
+        if self.mode == "beam":
+            return (200, 220, 255)
+        if self.mode == "off":
+            return (255, 255, 255)
         return fire_light_color(self.temperature)

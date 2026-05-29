@@ -57,6 +57,8 @@ def main() -> None:
                 world.move_adventurer(0, 1)
             elif key == "d":
                 world.move_adventurer(1, 0)
+            elif key == "t":
+                world.toggle_adventurer_light()
 
             if not world.paused:
                 world.tick(frame_time)

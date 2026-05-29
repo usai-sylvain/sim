@@ -74,6 +74,7 @@ def composite_tile(
     tile: Tile,
     brightness: float,
     light_tint: tuple[int, int, int] = (255, 255, 255),
+    wind: float = 0.0,
 ) -> CompositeCell:
     layers = tile.objects_for_render()
     top = layers[-1]
@@ -82,7 +83,8 @@ def composite_tile(
     bg = _scale_rgb(ground.fg, 0.01 + 0.99 * brightness)
     fg = _apply_light_tint(fg, brightness, light_tint)
     bg = _apply_light_tint(bg, brightness * 0.75, light_tint)
-    return CompositeCell(char=top.char, fg=fg, bg=bg)
+    italic = top.affected_by_wind and wind > 0.5
+    return CompositeCell(char=top.char, fg=fg, bg=bg, italic=italic)
 
 
 def composite_dark() -> CompositeCell:
@@ -99,7 +101,8 @@ class TerminalRenderer:
             return composite_dark()
         brightness = world.lighting.brightness[world_y][world_x]
         light_tint = world.lighting.tint[world_y][world_x]
-        return composite_tile(world.tile(world_x, world_y), brightness, light_tint)
+        wind = world.wind.at(world_x, world_y)
+        return composite_tile(world.tile(world_x, world_y), brightness, light_tint, wind)
 
     def _display_cell(
         self,
@@ -168,25 +171,34 @@ class TerminalRenderer:
 def _cell_style(cell: CompositeCell) -> Style:
     fr, fg, fb = cell.fg
     br, bg, bb = cell.bg
-    return Style(color=f"rgb({fr},{fg},{fb})", bgcolor=f"rgb({br},{bg},{bb})")
+    kwargs: dict[str, object] = {
+        "color": f"rgb({fr},{fg},{fb})",
+        "bgcolor": f"rgb({br},{bg},{bb})",
+    }
+    if cell.italic:
+        kwargs["italic"] = True
+    return Style(**kwargs)
 
 
 def _status_line(world: World, viewport: Viewport) -> str:
     found = world.adventurer_at()
     if found is None:
         adventurer_info = "no adventurer"
-        tile_temp = neighbor_temp = 0.0
+        tile_temp = neighbor_temp = wind_value = 0.0
     else:
         adventurer, ax, ay = found
         adventurer_info = (
-            f"adventurer {adventurer.temperature:.0f}C i={adventurer.intensity:.2f}"
+            f"adventurer {adventurer.mode} {adventurer.temperature:.0f}C"
+            f" i={adventurer.intensity:.2f}"
         )
         tile_temp = world.temperature.at(ax, ay)
         neighbor_temp = world.temperature.at(ax + 1, ay)
+        wind_value = world.wind.at(ax, ay)
     state = "PAUSED" if world.paused else "RUNNING"
     return (
         f"{state} | world {world.width}x{world.height} | "
         f"view ({viewport.x},{viewport.y}) {viewport.width}x{viewport.height} | "
         f"{adventurer_info} | tile {tile_temp:.0f}C adj {neighbor_temp:.0f}C | "
-        f"ZQSD move adventurer | space pause x quit"
+        f"wind {wind_value:.2f} | "
+        f"ZQSD move | t light (fire/beam/off) | space pause x quit"
     )
