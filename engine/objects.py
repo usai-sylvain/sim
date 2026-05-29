@@ -120,7 +120,7 @@ class Glow(HeatEmitter, LightEmitter):
     """Warm flame above grid boulders — emits heat and light."""
     char: str = "*"
     render_priority: int = 20
-    intensity: float = 0.1
+    intensity: float = 0.05
     temperature: float = 800.0
 
     def sync_appearance(self) -> None:
@@ -137,7 +137,7 @@ class Demon(LightEmitter):
     fg: tuple[int, int, int] = (200, 140, 140)
     render_priority: int = 25
     blocks_passage: bool = True
-    intensity: float = 0.3
+    intensity: float = 0.15
     move_cooldown: float = 0.0
     moisten_rate: float = 0.9
 
@@ -149,7 +149,7 @@ class Driad(LightEmitter):
     fg: tuple[int, int, int] = (100, 200, 120)
     render_priority: int = 25
     blocks_passage: bool = True
-    intensity: float = 0.2
+    intensity: float = 0.1
     move_cooldown: float = 0.0
     moisten_rate: float = 1.5
     grass_seed_rate: float = 0.2
@@ -181,7 +181,7 @@ class Grass(GameObject):
 
 @dataclass
 class Fire(HeatEmitter, LightEmitter):
-    char: str = "*"
+    char: str = "Ϫ"
     render_priority: int = 30
     blocks_passage: bool = True
     blocks_light: bool = False

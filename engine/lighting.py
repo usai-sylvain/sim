@@ -5,7 +5,8 @@ from typing import Iterator
 from engine.objects import LightEmitter
 
 VISIBILITY_THRESHOLD = 0.08
-AMBIENT_LIGHT = 0.1
+AMBIENT_LIGHT = 0.02
+LIGHT_SOURCE_SCALE = 0.4
 
 
 NEUTRAL_LIGHT_TINT = (255, 255, 255)
@@ -52,12 +53,12 @@ class LightingState:
                         continue
 
                     distance = math.sqrt(dist_sq)
-                    level = _brightness_at_distance(intensity, distance)
+                    level = _brightness_at_distance(intensity * LIGHT_SOURCE_SCALE, distance)
                     if level > self.brightness[y][x]:
                         self.brightness[y][x] = level
                         self.tint[y][x] = source_tint
 
-            source_brightness = _brightness_at_distance(intensity, 0.0)
+            source_brightness = _brightness_at_distance(intensity * LIGHT_SOURCE_SCALE, 0.0)
             if source_brightness > self.brightness[sy][sx]:
                 self.brightness[sy][sx] = source_brightness
                 self.tint[sy][sx] = source_tint

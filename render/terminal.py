@@ -7,6 +7,7 @@ from rich.text import Text
 from engine.tile import Tile
 from engine.world import World
 from render.composite import CompositeCell
+from render.sight import adventurer_can_see
 
 
 DARK_BG = (0, 0, 0)
@@ -20,17 +21,22 @@ class Viewport:
     height: int
 
 
-def centered_viewport(world_width: int, world_height: int, view_width: int, view_height: int) -> Viewport:
-    x = max(0, (world_width - view_width) // 2)
-    y = max(0, (world_height - view_height) // 2)
-    return Viewport(x=x, y=y, width=view_width, height=view_height)
-
 
 def terminal_viewport(world: World, margin_x: int = 2, margin_y: int = 6) -> Viewport:
     term_size = shutil.get_terminal_size(fallback=(80, 24))
     view_width = min(world.width, max(20, term_size.columns - margin_x))
     view_height = min(world.height, max(10, term_size.lines - margin_y))
-    return centered_viewport(world.width, world.height, view_width, view_height)
+
+    found = world.adventurer_at()
+    if found is not None:
+        _, center_x, center_y = found
+    else:
+        center_x = world.width // 2
+        center_y = world.height // 2
+
+    x = max(0, min(center_x - view_width // 2, world.width - view_width))
+    y = max(0, min(center_y - view_height // 2, world.height - view_height))
+    return Viewport(x=x, y=y, width=view_width, height=view_height)
 
 
 def _scale_rgb(color: tuple[int, int, int], factor: float) -> tuple[int, int, int]:
@@ -72,8 +78,8 @@ def composite_tile(
     layers = tile.objects_for_render()
     top = layers[-1]
     ground = tile.ground
-    fg = _scale_rgb(top.fg, 0.35 + 0.65 * brightness)
-    bg = _scale_rgb(ground.fg, 0.15 + 0.85 * brightness)
+    fg = _scale_rgb(top.fg, 0.05 + 0.95 * brightness)
+    bg = _scale_rgb(ground.fg, 0.01 + 0.99 * brightness)
     fg = _apply_light_tint(fg, brightness, light_tint)
     bg = _apply_light_tint(bg, brightness * 0.75, light_tint)
     return CompositeCell(char=top.char, fg=fg, bg=bg)
@@ -91,11 +97,21 @@ class TerminalRenderer:
     def _composite_at(self, world: World, world_x: int, world_y: int) -> CompositeCell:
         if not world.in_bounds(world_x, world_y):
             return composite_dark()
-        if not world.lighting.is_visible(world_x, world_y):
-            return composite_dark()
         brightness = world.lighting.brightness[world_y][world_x]
         light_tint = world.lighting.tint[world_y][world_x]
         return composite_tile(world.tile(world_x, world_y), brightness, light_tint)
+
+    def _display_cell(
+        self,
+        world_x: int,
+        world_y: int,
+        cell: CompositeCell,
+        origin: tuple[int, int] | None,
+        blockers: list[list[bool]],
+    ) -> CompositeCell:
+        if not adventurer_can_see(world_x, world_y, origin, blockers):
+            return composite_dark()
+        return cell
 
     def snapshot(self, world: World, viewport: Viewport) -> list[list[CompositeCell]]:
         rows: list[list[CompositeCell]] = []
@@ -133,10 +149,16 @@ class TerminalRenderer:
 
         frame = Text(_status_line(world, viewport) + "\n")
 
+        blockers = world.blocker_grid()
+        found = world.adventurer_at()
+        origin = (found[1], found[2]) if found is not None else None
         assert self._cells is not None
         for row_idx, row in enumerate(self._cells):
-            for cell in row:
-                frame.append(cell.char, style=_cell_style(cell))
+            world_y = viewport.y + row_idx
+            for col_idx, cell in enumerate(row):
+                world_x = viewport.x + col_idx
+                display = self._display_cell(world_x, world_y, cell, origin, blockers)
+                frame.append(display.char, style=_cell_style(display))
             if row_idx < len(self._cells) - 1:
                 frame.append("\n")
 
@@ -150,20 +172,21 @@ def _cell_style(cell: CompositeCell) -> Style:
 
 
 def _status_line(world: World, viewport: Viewport) -> str:
-    adventurer = world.adventurer()
-    center = world.width // 2 - 1
-    center_temp = world.temperature.at(center, center)
-    neighbor_temp = world.temperature.at(center + 1, center)
-    state = "PAUSED" if world.paused else "RUNNING"
-    if adventurer is None:
+    found = world.adventurer_at()
+    if found is None:
         adventurer_info = "no adventurer"
+        tile_temp = neighbor_temp = 0.0
     else:
+        adventurer, ax, ay = found
         adventurer_info = (
             f"adventurer {adventurer.temperature:.0f}C i={adventurer.intensity:.2f}"
         )
+        tile_temp = world.temperature.at(ax, ay)
+        neighbor_temp = world.temperature.at(ax + 1, ay)
+    state = "PAUSED" if world.paused else "RUNNING"
     return (
         f"{state} | world {world.width}x{world.height} | "
         f"view ({viewport.x},{viewport.y}) {viewport.width}x{viewport.height} | "
-        f"{adventurer_info} | tile {center_temp:.0f}C adj {neighbor_temp:.0f}C | "
+        f"{adventurer_info} | tile {tile_temp:.0f}C adj {neighbor_temp:.0f}C | "
         f"ZQSD move adventurer | space pause x quit"
     )
