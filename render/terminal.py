@@ -150,18 +150,20 @@ def _cell_style(cell: CompositeCell) -> Style:
 
 
 def _status_line(world: World, viewport: Viewport) -> str:
-    fire = world.central_fire()
+    adventurer = world.adventurer()
     center = world.width // 2 - 1
     center_temp = world.temperature.at(center, center)
     neighbor_temp = world.temperature.at(center + 1, center)
     state = "PAUSED" if world.paused else "RUNNING"
-    if fire is None:
-        fire_info = "no fire"
+    if adventurer is None:
+        adventurer_info = "no adventurer"
     else:
-        fire_info = f"fire {fire.temperature:.0f}C i={fire.intensity:.2f}"
+        adventurer_info = (
+            f"adventurer {adventurer.temperature:.0f}C i={adventurer.intensity:.2f}"
+        )
     return (
         f"{state} | world {world.width}x{world.height} | "
         f"view ({viewport.x},{viewport.y}) {viewport.width}x{viewport.height} | "
-        f"{fire_info} | tile {center_temp:.0f}C adj {neighbor_temp:.0f}C | "
-        f"ZQSD move fire | space pause x quit"
+        f"{adventurer_info} | tile {center_temp:.0f}C adj {neighbor_temp:.0f}C | "
+        f"ZQSD move adventurer | space pause x quit"
     )

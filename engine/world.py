@@ -34,7 +34,7 @@ BOULDER_SEED_COUNT = 24
 GRID_BOULDER_SPACING_X = 20
 GRID_BOULDER_SPACING_Y = 5
 FIRE_TEMPERATURE_FLICKER = 20
-PLAYER_FIRE_LIGHT_INTENSITY = 0.5
+ADVENTURER_LIGHT_INTENSITY = 0.5
 
 
 class World:
@@ -49,7 +49,7 @@ class World:
         self._lighting_dirty = True
         self._dirty_tiles: set[tuple[int, int]] = set()
         self._seed_boulders()
-        self._seed_fire_pit()
+        self._seed_adventurer()
         self._seed_creatures()
         self._seed_grass()
         self._refresh_lighting()
@@ -106,9 +106,9 @@ class World:
         self._seed_grid_boulders()
 
     def _seed_random_boulders(self) -> None:
-        fire_x = self.width // 2 - 1
-        fire_y = self.height // 2 - 1
-        occupied: set[tuple[int, int]] = {(fire_x, fire_y)}
+        adventurer_x = self.width // 2 - 1
+        adventurer_y = self.height // 2 - 1
+        occupied: set[tuple[int, int]] = {(adventurer_x, adventurer_y)}
         placed = 0
         attempts = 0
         max_attempts = BOULDER_SEED_COUNT * 20
@@ -123,10 +123,10 @@ class World:
             placed += 1
 
     def _seed_grid_boulders(self) -> None:
-        fire_x = self.width // 2 - 1
-        fire_y = self.height // 2 - 1
+        adventurer_x = self.width // 2 - 1
+        adventurer_y = self.height // 2 - 1
         occupied = set(self.boulder_positions())
-        occupied.add((fire_x, fire_y))
+        occupied.add((adventurer_x, adventurer_y))
 
         for y in range(0, self.height, GRID_BOULDER_SPACING_Y):
             for x in range(0, self.width, GRID_BOULDER_SPACING_X):
@@ -134,14 +134,14 @@ class World:
                     continue
                 self.place_grid_boulder(x, y)
 
-    def _seed_fire_pit(self) -> None:
+    def _seed_adventurer(self) -> None:
         center = self.width // 2 - 1
         self.place_fire(
             center,
             center,
             temperature=900.0,
             intensity=5.0,
-            light_intensity=PLAYER_FIRE_LIGHT_INTENSITY,
+            light_intensity=ADVENTURER_LIGHT_INTENSITY,
             persistent=True,
             char="इ",
         )
@@ -165,9 +165,9 @@ class World:
         glow_y = y - 1
         if not self.in_bounds(x, glow_y):
             return
-        fire_x = self.width // 2 - 1
-        fire_y = self.height // 2 - 1
-        if (x, glow_y) == (fire_x, fire_y):
+        adventurer_x = self.width // 2 - 1
+        adventurer_y = self.height // 2 - 1
+        if (x, glow_y) == (adventurer_x, adventurer_y):
             return
         if self._tile_has_fire(x, glow_y):
             return
@@ -433,7 +433,7 @@ class World:
                         sources.append((obj.temperature, obj.intensity, x, y))
         return sources
 
-    def fire_at(self) -> tuple[Fire, int, int] | None:
+    def adventurer_at(self) -> tuple[Fire, int, int] | None:
         for y in range(self.height):
             for x in range(self.width):
                 for obj in self.tiles[y][x].objects:
@@ -441,12 +441,12 @@ class World:
                         return obj, x, y
         return None
 
-    def central_fire(self) -> Fire | None:
-        found = self.fire_at()
+    def adventurer(self) -> Fire | None:
+        found = self.adventurer_at()
         return found[0] if found else None
 
-    def move_fire(self, dx: int, dy: int) -> bool:
-        found = self.fire_at()
+    def move_adventurer(self, dx: int, dy: int) -> bool:
+        found = self.adventurer_at()
         if found is None:
             return False
 

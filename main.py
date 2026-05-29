@@ -50,13 +50,13 @@ def main() -> None:
             elif key == "x":
                 break
             elif key == "z":
-                world.move_fire(0, -1)
+                world.move_adventurer(0, -1)
             elif key == "q":
-                world.move_fire(-1, 0)
+                world.move_adventurer(-1, 0)
             elif key == "s":
-                world.move_fire(0, 1)
+                world.move_adventurer(0, 1)
             elif key == "d":
-                world.move_fire(1, 0)
+                world.move_adventurer(1, 0)
 
             if not world.paused:
                 world.tick(frame_time)
